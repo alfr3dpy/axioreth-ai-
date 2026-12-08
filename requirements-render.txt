@@ -1,0 +1,8 @@
+flask==3.1.2
+numpy==1.26.4
+pandas==2.2.3
+TA-Lib==0.6.8
+arch==7.2.0
+xgboost==2.1.4
+lightgbm==4.6.0
+vectorbt==0.28.1
