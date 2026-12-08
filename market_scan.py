@@ -10,15 +10,15 @@ _cache=None
 _cached_at=0
 _last_request=0
 _block_until=0
-def scan():
+def scan(progress=None):
     global _cache,_cached_at
     with _lock:
         if _cache is not None and time.monotonic()-_cached_at<300:
             return _cache
-        _cache=_scan()
+        _cache=_scan(progress)
         _cached_at=time.monotonic()
         return _cache
-def _scan():
+def _scan(progress=None):
     global _last_request,_block_until
     out=[]
     for symbol,ticker in [('EURUSD','EURUSD=X'),('GBPUSD','GBPUSD=X'),('XAUUSD','XAU/USD')]:
@@ -64,4 +64,5 @@ def _scan():
             side='BUY' if min(probs)>.6 and min(trends)>0 else 'SELL' if max(probs)<.4 and max(trends)<0 else None
             out.append(dict(symbol=symbol,status='ARAŞTIRMA' if side and min(scores)>.55 and backtest>0 and np.isfinite(vol) else 'BEKLE',direction=side if min(scores)>.55 and backtest>0 and np.isfinite(vol) else None,reference=float(c[-1]),atr=float(atr[-1]),timestamp=int(t[-1]),holdout_accuracy=scores,garch_volatility_pct=vol,illustrative_backtest_return=backtest,reason='Twelve Data reference candles; XM spread, news and executable quote not verified. No order.'))
         except Exception as e: out.append(dict(symbol=symbol,status='BEKLE',reason=str(e)[:180]))
+        if progress: progress(list(out))
     return out
