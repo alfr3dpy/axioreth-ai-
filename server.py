@@ -13,6 +13,7 @@ def tests():
     except FileNotFoundError: return jsonify(status="not_tested"),503
 @app.get("/api/signals")
 def signals():
-    return jsonify(status="BEKLE", reason="Live market feed not verified", signals=[])
+    from market_scan import scan
+    return jsonify(mode="demo research", signals=scan())
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",10000)))
