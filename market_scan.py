@@ -1,9 +1,4 @@
 import os, datetime, time, requests, numpy as np, talib
-from xgboost import XGBClassifier
-from lightgbm import LGBMClassifier
-from arch import arch_model
-import pandas as pd
-import vectorbt as vbt
 import threading
 _lock=threading.Lock()
 _cache=None
@@ -22,17 +17,18 @@ def _scan(progress=None):
     global _last_request,_block_until
     out=[]
     for symbol,ticker in [('EURUSD','EURUSD=X'),('GBPUSD','GBPUSD=X'),('XAUUSD','XAU/USD')]:
+        base=dict(symbol=symbol,status='BEKLE')
         try:
             key=os.environ.get('TWELVE_DATA_API_KEY')
             if not key: raise ValueError('Render TWELVE_DATA_API_KEY eksik')
             frames={}
-            for interval in ('5m','15m','60m'):
+            for interval in ('5m',):
                 seconds={'5m':300,'15m':900,'60m':3600}[interval]
                 if time.monotonic()<_block_until: raise ValueError('API kota sınırı: 5 dakika sonra tekrar deneyin')
                 time.sleep(max(0,9-(time.monotonic()-_last_request)))
                 _last_request=time.monotonic()
                 try:
-                    res=requests.get('https://api.twelvedata.com/time_series',params={'symbol':symbol[:3]+'/'+symbol[3:],'interval':{'5m':'5min','15m':'15min','60m':'1h'}[interval],'outputsize':300,'timezone':'UTC','apikey':key},timeout=10)
+                    res=requests.get('https://api.twelvedata.com/time_series',params={'symbol':symbol[:3]+'/'+symbol[3:],'interval':{'5m':'5min','15m':'15min','60m':'1h'}[interval],'outputsize':600,'timezone':'UTC','apikey':key},timeout=10)
                     a=res.json()
                 except requests.RequestException:
                     raise ValueError('Twelve Data bağlantı hatası') from None
@@ -48,21 +44,22 @@ def _scan(progress=None):
                 frames[interval]=np.array(rows,dtype=float)
             t,c,h,l=frames['5m'].T
             atr=talib.ATR(h,l,c,14); ema=talib.EMA(c,20); rsi=talib.RSI(c,14)
-            X=np.column_stack((c/ema-1,rsi/100,atr/c))
-            y=(c[1:]>c[:-1]).astype(int); valid=np.isfinite(X[:-1]).all(axis=1)
-            train=X[:-1][valid]; labels=y[valid]; split=int(len(train)*.8)
-            probs=[]; scores=[]
-            for model in (XGBClassifier(n_estimators=20,max_depth=2,n_jobs=1),LGBMClassifier(n_estimators=20,max_depth=2,n_jobs=1,verbosity=-1)):
-                model.fit(train[:split],labels[:split]); scores.append(float(model.score(train[split:],labels[split:]))); probs.append(float(model.predict_proba(X[-1:])[0,1]))
-            returns=np.diff(np.log(c))*100
-            vol=float(arch_model(returns,p=1,q=1,rescale=False).fit(disp='off').forecast(horizon=1).variance.iloc[-1,0])**.5
-            s=pd.Series(c)
-            above=pd.Series(c>ema)
-            pf=vbt.Portfolio.from_signals(s,above.shift(1,fill_value=False), (~above).shift(1,fill_value=False),fees=.0001)
-            backtest=float(pf.total_return())
-            trends=[float(z[-1,1]-talib.EMA(z[:,1],20)[-1]) for z in frames.values()]
-            side='BUY' if min(probs)>.6 and min(trends)>0 else 'SELL' if max(probs)<.4 and max(trends)<0 else None
-            out.append(dict(symbol=symbol,status='ARAŞTIRMA' if side and min(scores)>.55 and backtest>0 and np.isfinite(vol) else 'BEKLE',direction=side if min(scores)>.55 and backtest>0 and np.isfinite(vol) else None,reference=float(c[-1]),atr=float(atr[-1]),timestamp=int(t[-1]),holdout_accuracy=scores,garch_volatility_pct=vol,illustrative_backtest_return=backtest,reason='Twelve Data reference candles; XM spread, news and executable quote not verified. No order.'))
-        except Exception as e: out.append(dict(symbol=symbol,status='BEKLE',reason=str(e)[:180]))
+            base.update(reference=float(c[-1]),atr=float(atr[-1]),timestamp=int(t[-1]),rsi=float(rsi[-1]))
+            # Aggregate closed M5 bars into complete UTC M15 and H1 candles.
+            trends=[]
+            for seconds in (300,900,3600):
+                groups={}
+                for stamp,close,high,low in frames['5m']:
+                    bucket=int(stamp)//seconds*seconds
+                    groups.setdefault(bucket,[]).append((stamp,close))
+                closes=np.array([v[-1][1] for k,v in sorted(groups.items()) if len(v)==seconds//300 and k+seconds<=time.time()])
+                if len(closes)<21: raise ValueError('Üst zaman dilimi için yeterli kapalı mum yok')
+                trends.append(float(closes[-1]-talib.EMA(closes,20)[-1]))
+            side='BUY' if min(trends)>0 and 50<rsi[-1]<70 else 'SELL' if max(trends)<0 and 30<rsi[-1]<50 else None
+            base.update(status='ARAŞTIRMA' if side else 'BEKLE',direction=side,reason='Teknik ön tarama; XM spread, haber ve bağımsız model teyidi yok. Emir değil.')
+            out.append(base)
+        except Exception as e:
+            base.update(reason=str(e)[:180])
+            out.append(base)
         if progress: progress(list(out))
     return out
