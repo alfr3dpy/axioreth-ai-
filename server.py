@@ -15,11 +15,16 @@ _lock=threading.Lock()
 _running=False
 _result=None
 _updated=0
+def publish(rows):
+    global _result
+    with _lock:
+        _result=rows
+    app.logger.info("Completed instruments: %s", [(r.get("symbol"),r.get("status"),r.get("reference")) for r in rows])
 def worker():
     global _running,_result,_updated
     try:
         from market_scan import scan
-        result=scan()
+        result=scan(publish)
     except Exception:
         app.logger.exception("Analysis worker failed")
         result=[dict(symbol=s,status="BEKLE",reason="Analiz motoru hatası") for s in ("EURUSD","GBPUSD","XAUUSD")]
@@ -35,6 +40,6 @@ def signals():
             _running=True
             threading.Thread(target=worker,daemon=True).start()
         pending=[dict(symbol=s,status="BEKLE",reason="Arka planda analiz sürüyor; 15 saniye sonra kontrol edin") for s in ("EURUSD","GBPUSD","XAUUSD")]
-        return jsonify(mode="demo research",running=_running,updated_at=_updated or None,signals=_result if _result is not None and time.time()-_updated<300 else pending)
+        return jsonify(mode="demo research",running=_running,updated_at=_updated or None,signals=[next((r for r in (_result or []) if r['symbol']==p['symbol']),p) for p in pending])
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",10000)))
