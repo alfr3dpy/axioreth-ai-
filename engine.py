@@ -4,6 +4,8 @@ import pandas as pd
 from importlib import import_module
 
 def run():
+    import os
+    from optional_models import kronos_forecast
     result={"generated_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"quotes":{},"analysis":{},"engines":{}}
     for name in ["talib","arch","xgboost","lightgbm","catboost","vectorbt"]:
         try:
@@ -64,13 +66,18 @@ def run():
                             row["vectorbt"]={"return":float(pf.total_return()),"trades":int(pf.trades.count()),"cost_assumption":"illustrative, not broker verified"}
                             result["engines"]["vectorbt"]="executed"
                         except Exception as e: row["vectorbt"]={"error":type(e).__name__}
+                    if label=="M5" and os.getenv("AXIORETH_KRONOS")=="1":
+                        try:
+                            row["kronos"]=kronos_forecast(df)
+                            result["engines"]["Kronos"]="executed"
+                        except Exception as e: row["kronos"]={"error":type(e).__name__}
                     frames[label]=row
                 result["analysis"][symbol]=frames
             except Exception as e: result["analysis"][symbol]={"error":str(e)}
     except Exception as e: result["mt5_error"]=str(e)
     finally:
         if "mt" in locals(): mt.shutdown()
-    result["engines"]["Kronos"]="not_configured"
+    result["engines"].setdefault("Kronos","not_configured")
     result["engines"]["TradingAgents"]="not_configured"
     result["news"]="not_verified"
     pathlib.Path("market.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
