@@ -4,7 +4,22 @@ from lightgbm import LGBMClassifier
 from arch import arch_model
 import pandas as pd
 import vectorbt as vbt
+import threading
+_lock=threading.Lock()
+_cache=None
+_cached_at=0
+_last_request=0
+_block_until=0
 def scan():
+    global _cache,_cached_at
+    with _lock:
+        if _cache is not None and time.monotonic()-_cached_at<300:
+            return _cache
+        _cache=_scan()
+        _cached_at=time.monotonic()
+        return _cache
+def _scan():
+    global _last_request,_block_until
     out=[]
     for symbol,ticker in [('EURUSD','EURUSD=X'),('GBPUSD','GBPUSD=X'),('XAUUSD','XAU/USD')]:
         try:
@@ -13,11 +28,17 @@ def scan():
             frames={}
             for interval in ('5m','15m','60m'):
                 seconds={'5m':300,'15m':900,'60m':3600}[interval]
+                if time.monotonic()<_block_until: raise ValueError('API kota sınırı: 5 dakika sonra tekrar deneyin')
+                time.sleep(max(0,9-(time.monotonic()-_last_request)))
+                _last_request=time.monotonic()
                 try:
                     res=requests.get('https://api.twelvedata.com/time_series',params={'symbol':symbol[:3]+'/'+symbol[3:],'interval':{'5m':'5min','15m':'15min','60m':'1h'}[interval],'outputsize':300,'timezone':'UTC','apikey':key},timeout=10)
                     a=res.json()
                 except requests.RequestException:
                     raise ValueError('Twelve Data bağlantı hatası') from None
+                if res.status_code==429 or str(a.get('code'))=='429':
+                    _block_until=time.monotonic()+300
+                    raise ValueError('Twelve Data kota sınırı (429); hesap kotasını kontrol edin')
                 if 'values' not in a: raise ValueError('Twelve Data veri erişimi başarısız: '+str(a.get('code','unknown')))
                 rows=[]
                 for q in reversed(a['values']):
