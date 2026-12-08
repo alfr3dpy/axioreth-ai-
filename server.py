@@ -19,7 +19,7 @@ def publish(rows):
     global _result
     with _lock:
         _result=rows
-    app.logger.info("Completed instruments: %s", [(r.get("symbol"),r.get("status"),r.get("reference")) for r in rows])
+    print("DATA_TEST", json.dumps(rows,ensure_ascii=False),flush=True)
 def worker():
     global _running,_result,_updated
     try:
@@ -42,4 +42,6 @@ def signals():
         pending=[dict(symbol=s,status="BEKLE",reason="Arka planda analiz sürüyor; 15 saniye sonra kontrol edin") for s in ("EURUSD","GBPUSD","XAUUSD")]
         return jsonify(mode="demo research",running=_running,updated_at=_updated or None,signals=[next((r for r in (_result or []) if r['symbol']==p['symbol']),p) for p in pending])
 if __name__=="__main__":
+    _running=True
+    threading.Thread(target=worker,daemon=True).start()
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",10000)))
