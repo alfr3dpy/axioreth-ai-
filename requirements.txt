@@ -1,0 +1,9 @@
+MetaTrader5; platform_system == 'Windows'
+numpy
+pandas
+TA-Lib
+arch
+xgboost
+lightgbm
+catboost
+vectorbt
