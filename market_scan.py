@@ -47,6 +47,7 @@ def _scan(progress=None):
             base.update(reference=float(c[-1]),atr=float(atr[-1]),timestamp=int(t[-1]),rsi=float(rsi[-1]))
             # Aggregate closed M5 bars into complete UTC M15 and H1 candles.
             trends=[]
+            details={}
             for seconds in (300,900,3600):
                 groups={}
                 for stamp,close,high,low in frames['5m']:
@@ -54,9 +55,20 @@ def _scan(progress=None):
                     groups.setdefault(bucket,[]).append((stamp,close))
                 closes=np.array([v[-1][1] for k,v in sorted(groups.items()) if len(v)==seconds//300 and k+seconds<=time.time()])
                 if len(closes)<21: raise ValueError('Üst zaman dilimi için yeterli kapalı mum yok')
-                trends.append(float(closes[-1]-talib.EMA(closes,20)[-1]))
+                delta=float(closes[-1]-talib.EMA(closes,20)[-1])
+                trends.append(delta)
+                details[str(seconds)]=dict(rsi=float(talib.RSI(closes,14)[-1]),trend='BUY' if delta>0 else 'SELL' if delta<0 else 'NEUTRAL')
+            base['timeframes']=details
+            base['support']=float(np.min(l[-20:-1]))
+            base['resistance']=float(np.max(h[-20:-1]))
+            base['bullish_fvg']=bool(l[-1]>h[-3])
+            base['bearish_fvg']=bool(h[-1]<l[-3])
             side='BUY' if min(trends)>0 and 50<rsi[-1]<70 else 'SELL' if max(trends)<0 and 30<rsi[-1]<50 else None
             base.update(status='ARAŞTIRMA' if side else 'BEKLE',direction=side,reason='Teknik ön tarama; XM spread, haber ve bağımsız model teyidi yok. Emir değil.')
+            if side:
+                entry=float(c[-1]); distance=float(atr[-1])*1.5
+                sign=1 if side=='BUY' else -1
+                base['research_plan']=dict(entry=entry,stop=entry-sign*distance,targets=[entry+sign*distance*k for k in (1,2,3)],risk_reward=[1,2,3],execution='NOT_VERIFIED',confidence=None)
             out.append(base)
         except Exception as e:
             base.update(reason=str(e)[:180])
